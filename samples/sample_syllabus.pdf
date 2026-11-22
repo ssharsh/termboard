@@ -1,0 +1,104 @@
+%PDF-1.7
+%Termboard sample
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<<  /Length 428 >>
+stream
+BT
+/F1 18 Tf
+72 735 Td
+(BIOL 101: Foundations of Biology) Tj
+/F1 12 Tf
+0 -34 Td
+(Spring Quarter 2027 | Instructor: Dr. Rivera) Tj
+0 -34 Td
+(Course overview: cell biology, genetics, and evolution.) Tj
+0 -34 Td
+(Week 1 begins Monday, January 4, 2027.) Tj
+0 -34 Td
+(The course ends Friday, March 19, 2027.) Tj
+0 -34 Td
+(Bring the lab notebook to every Tuesday lab.) Tj
+0 -34 Td
+(All times are local to the university campus.) Tj
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<<  /Length 493 >>
+stream
+BT
+/F1 18 Tf
+72 735 Td
+(Weekly schedule and readings) Tj
+/F1 12 Tf
+0 -34 Td
+(Week 2: Chapter 8 reading due January 25, 2027 before lecture.) Tj
+0 -34 Td
+(Week 3: Problem Set 1 due Monday, February 1, 2027.) Tj
+0 -34 Td
+(Friday of Week 5: Midterm 1 in the regular classroom.) Tj
+0 -34 Td
+(Week 6: Read Chapter 11 before Wednesday discussion.) Tj
+0 -34 Td
+(Monday of Week 7: Lab report 2 is due at 5:00 p.m.) Tj
+0 -34 Td
+(Reading dates refer to the day students should finish the reading.) Tj
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<<  /Length 384 >>
+stream
+BT
+/F1 18 Tf
+72 735 Td
+(Assignments and exams) Tj
+/F1 12 Tf
+0 -34 Td
+(Midterm 2 will be held March 2, 2027 during lecture.) Tj
+0 -34 Td
+(Research poster draft due March 8, 2027.) Tj
+0 -34 Td
+(Final exam: Thursday, March 18, 2027, 9:00 a.m. to 11:00 a.m.) Tj
+0 -34 Td
+(Late assignments lose 10 percent per day.) Tj
+0 -34 Td
+(Contact the instructor if a schedule conflict arises.) Tj
+ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000027 00000 n 
+0000000076 00000 n 
+0000000145 00000 n 
+0000000215 00000 n 
+0000000341 00000 n 
+0000000821 00000 n 
+0000000947 00000 n 
+0000001492 00000 n 
+0000001618 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+2054
+%%EOF

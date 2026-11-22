@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: termboard
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: TERMBOARD_DB_PATH
+        value: /app/.data/termboard.sqlite
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+    disk:
+      name: termboard-data
+      mountPath: /app/.data
+      sizeGB: 1

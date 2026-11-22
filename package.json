@@ -1,0 +1,16 @@
+{
+  "name": "termboard",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "samples:generate": "node scripts/create-sample-syllabi.mjs",
+    "samples:smoke": "node scripts/smoke-samples.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.0",
+    "pdfjs-dist": "6.5.438",
+    "tesseract.js": "7.0.0"
+  }
+}
