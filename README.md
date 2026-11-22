@@ -71,7 +71,7 @@ The container listens on port 4173 and stores SQLite and the OCR cache in the pe
 The repository includes `render.yaml` for a single-instance Docker deployment with a persistent disk mounted at `/app/.data`. This is important because Render's default filesystem is temporary, while Termboard keeps account data and encrypted Calendar tokens in SQLite.
 
 1. Push this project to a GitHub repository. Do not commit `.env`, `.data/`, API keys, or Google client secrets.
-2. In Render, choose **New > Blueprint**, connect the repository, and deploy the `render.yaml` Blueprint. Enter your `RESEND_API_KEY` and `EMAIL_FROM` when prompted. The included `starter` service and persistent disk are paid Render resources.
+2. In Render, choose **New > Blueprint**, connect the repository, and deploy the `render.yaml` Blueprint. Enter your `RESEND_API_KEY` and `EMAIL_FROM` when prompted. The included `0.5c-512mb` web service and persistent disk are paid Render resources.
 3. After the first deploy, open the service's **Environment** settings and set `APP_BASE_URL` to the service's HTTPS origin. Add `OPENAI_API_KEY` and `OPENAI_MODEL` if you want AI extraction. To enable Calendar, add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `APP_ENCRYPTION_KEY`.
 4. Copy the deployed HTTPS URL, set `APP_BASE_URL` to that origin, then set `GOOGLE_REDIRECT_URI` to `https://YOUR-SERVICE-URL/api/google/callback`. Add that exact callback URL under the Google OAuth client's **Authorized redirect URIs**, then redeploy.
 5. Open the deployed site, create an account, upload a sample syllabus, review the extracted deadlines, and test Calendar sync if configured.

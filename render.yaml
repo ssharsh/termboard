@@ -2,7 +2,7 @@ services:
   - type: web
     name: termboard
     runtime: docker
-    plan: starter
+    plan: 0.5c-512mb
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     envVars:
