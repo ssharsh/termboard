@@ -208,6 +208,13 @@ function requireProductionEmailConfig() {
   }
 }
 
+function requireAccountAuthEnabled() {
+  if (process.env.TERMBOARD_DEMO_MODE === "true") {
+    throw new HttpError(503, "Accounts are turned off on this free preview. Your planner stays saved in this browser.");
+  }
+  requireProductionEmailConfig();
+}
+
 async function deliverAuthEmail(request, { to, subject, heading, message, link, button }) {
   const apiKey = process.env.RESEND_API_KEY || "";
   const from = process.env.EMAIL_FROM || "";
@@ -840,7 +847,7 @@ function passwordFromInput(value) {
 
 async function handleAuthRegister(request, response) {
   if (request.method !== "POST") return json(response, 405, { error: "Use POST to create an account." }, { Allow: "POST" });
-  requireProductionEmailConfig();
+  requireAccountAuthEnabled();
   enforceAuthRateLimit(request);
   requireJson(request);
   const input = await readJsonBody(request, 16_000);
@@ -868,6 +875,7 @@ async function handleAuthRegister(request, response) {
 
 async function handleAuthLogin(request, response) {
   if (request.method !== "POST") return json(response, 405, { error: "Use POST to sign in." }, { Allow: "POST" });
+  requireAccountAuthEnabled();
   enforceAuthRateLimit(request);
   requireJson(request);
   const input = await readJsonBody(request, 16_000);
@@ -885,6 +893,7 @@ async function handleAuthLogin(request, response) {
 
 async function handleAuthVerify(request, response) {
   if (request.method !== "POST") return json(response, 405, { error: "Use POST to verify an email." }, { Allow: "POST" });
+  requireAccountAuthEnabled();
   enforceAuthRateLimit(request);
   requireJson(request);
   const input = await readJsonBody(request, 4_000);
@@ -897,7 +906,7 @@ async function handleAuthVerify(request, response) {
 
 async function handleAuthVerificationRequest(request, response) {
   if (request.method !== "POST") return json(response, 405, { error: "Use POST to request verification." }, { Allow: "POST" });
-  requireProductionEmailConfig();
+  requireAccountAuthEnabled();
   enforceAuthRateLimit(request);
   requireJson(request);
   const input = await readJsonBody(request, 4_000);
@@ -909,7 +918,7 @@ async function handleAuthVerificationRequest(request, response) {
 
 async function handleAuthPasswordForgot(request, response) {
   if (request.method !== "POST") return json(response, 405, { error: "Use POST to request a password reset." }, { Allow: "POST" });
-  requireProductionEmailConfig();
+  requireAccountAuthEnabled();
   enforceAuthRateLimit(request);
   requireJson(request);
   const input = await readJsonBody(request, 4_000);
@@ -921,6 +930,7 @@ async function handleAuthPasswordForgot(request, response) {
 
 async function handleAuthPasswordReset(request, response) {
   if (request.method !== "POST") return json(response, 405, { error: "Use POST to reset a password." }, { Allow: "POST" });
+  requireAccountAuthEnabled();
   enforceAuthRateLimit(request);
   requireJson(request);
   const input = await readJsonBody(request, 8_000);

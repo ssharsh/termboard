@@ -38,6 +38,8 @@ Run the automated end-to-end check with `npm.cmd run samples:smoke`. It starts a
 
 You can use the planner without signing in; that workspace stays in the current browser. Create an account or sign in to save the deadline list and course details in the server's SQLite database. The database and OCR cache live under `.data/` by default. Back up that directory to preserve accounts and workspaces.
 
+The free Render preview sets `TERMBOARD_DEMO_MODE=true`, which disables server accounts. Use the planner without signing in; each visitor's workspace stays in that browser's local storage. Enable accounts only when deploying with persistent storage and configured email delivery.
+
 Accounts store scrypt password hashes and opaque session-token hashes in SQLite. New accounts must verify their email before signing in. Users can request a one-hour password reset link; reset revokes all active sessions. Verification links expire after 24 hours, and only token hashes are stored. Existing accounts from earlier versions are preserved as verified during the database migration.
 
 For local development, verification and reset links print in the server log when Resend is not configured. Production requires `APP_BASE_URL`, `RESEND_API_KEY`, and `EMAIL_FROM`; signup and recovery stay disabled until these are set. Send through Resend's email API and use a verified sender domain. Keep `.data` backed up and use HTTPS before exposing an account system publicly.
@@ -68,13 +70,13 @@ The container listens on port 4173 and stores SQLite and the OCR cache in the pe
 
 ## Deploy to Render
 
-The repository includes `render.yaml` for a single-instance Docker deployment with a persistent disk mounted at `/app/.data`. This is important because Render's default filesystem is temporary, while Termboard keeps account data and encrypted Calendar tokens in SQLite.
+The repository includes `render.yaml` for a free Docker web service. It has no persistent disk and runs in demo mode, so it does not store accounts or workspaces on the server. Render may spin the service down after inactivity and may restart it; server-side files, including the OCR cache, can be lost. Each visitor's workspace remains in that visitor's browser.
 
 1. Push this project to a GitHub repository. Do not commit `.env`, `.data/`, API keys, or Google client secrets.
-2. In Render, choose **New > Blueprint**, connect the repository, and deploy the `render.yaml` Blueprint. Enter your `RESEND_API_KEY` and `EMAIL_FROM` when prompted. The included `0.5c-512mb` web service and persistent disk are paid Render resources.
-3. After the first deploy, open the service's **Environment** settings and set `APP_BASE_URL` to the service's HTTPS origin. Add `OPENAI_API_KEY` and `OPENAI_MODEL` if you want AI extraction. To enable Calendar, add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `APP_ENCRYPTION_KEY`.
-4. Copy the deployed HTTPS URL, set `APP_BASE_URL` to that origin, then set `GOOGLE_REDIRECT_URI` to `https://YOUR-SERVICE-URL/api/google/callback`. Add that exact callback URL under the Google OAuth client's **Authorized redirect URIs**, then redeploy.
-5. Open the deployed site, create an account, upload a sample syllabus, review the extracted deadlines, and test Calendar sync if configured.
+2. In Render, choose **New > Blueprint**, connect the repository, and deploy the `render.yaml` Blueprint. The free service may take about a minute to wake after being idle.
+3. Open the deployed site, upload a syllabus, review the extracted deadlines, and check the workload view. No API keys are needed for this free browser-only preview.
+
+For a paid account-based launch later, turn off `TERMBOARD_DEMO_MODE`, configure email delivery (`APP_BASE_URL`, `RESEND_API_KEY`, and `EMAIL_FROM`), and add persistent storage before enabling accounts. Google Calendar also requires the OAuth credentials and encryption key described above.
 
 Generate `APP_ENCRYPTION_KEY` locally (do not put it in Git):
 
@@ -82,7 +84,7 @@ Generate `APP_ENCRYPTION_KEY` locally (do not put it in Git):
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Keep this key and the persistent disk backed up. The SQLite setup is designed for one instance. Email verification and password recovery are included. For a broader public launch, configure a verified sender domain and monitor Resend delivery; the app currently uses process-local auth throttling and is intended to run as one instance with SQLite.
+Keep encryption keys and persistent storage backed up when using the paid account mode. The SQLite setup is designed for one instance; the free preview deliberately does not retain server-side account data.
 
 ## Useful routes
 
