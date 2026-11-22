@@ -40,7 +40,7 @@ You can use the planner without signing in; that workspace stays in the current 
 
 Accounts store scrypt password hashes and opaque session-token hashes in SQLite. New accounts must verify their email before signing in. Users can request a one-hour password reset link; reset revokes all active sessions. Verification links expire after 24 hours, and only token hashes are stored. Existing accounts from earlier versions are preserved as verified during the database migration.
 
-For local development, verification and reset links print in the server log when Resend is not configured. Production requires `APP_BASE_URL`, `RESEND_API_KEY`, and `EMAIL_FROM`; send through Resend's email API. Use a verified sender domain for production mail. Keep `.data` backed up and use HTTPS before exposing an account system publicly.
+For local development, verification and reset links print in the server log when Resend is not configured. Production requires `APP_BASE_URL`, `RESEND_API_KEY`, and `EMAIL_FROM`; signup and recovery stay disabled until these are set. Send through Resend's email API and use a verified sender domain. Keep `.data` backed up and use HTTPS before exposing an account system publicly.
 
 ## Google Calendar
 

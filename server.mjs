@@ -195,6 +195,19 @@ function emailActionUrl(request, action, token) {
   return link.href;
 }
 
+function requireProductionEmailConfig() {
+  if (process.env.NODE_ENV !== "production") return;
+  let secureBaseUrl = false;
+  try {
+    secureBaseUrl = new URL(process.env.APP_BASE_URL || "").protocol === "https:";
+  } catch {
+    secureBaseUrl = false;
+  }
+  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM || !secureBaseUrl) {
+    throw new HttpError(503, "Email is not set up yet. Try again after the site email settings are configured.");
+  }
+}
+
 async function deliverAuthEmail(request, { to, subject, heading, message, link, button }) {
   const apiKey = process.env.RESEND_API_KEY || "";
   const from = process.env.EMAIL_FROM || "";
@@ -827,6 +840,7 @@ function passwordFromInput(value) {
 
 async function handleAuthRegister(request, response) {
   if (request.method !== "POST") return json(response, 405, { error: "Use POST to create an account." }, { Allow: "POST" });
+  requireProductionEmailConfig();
   enforceAuthRateLimit(request);
   requireJson(request);
   const input = await readJsonBody(request, 16_000);
@@ -883,6 +897,7 @@ async function handleAuthVerify(request, response) {
 
 async function handleAuthVerificationRequest(request, response) {
   if (request.method !== "POST") return json(response, 405, { error: "Use POST to request verification." }, { Allow: "POST" });
+  requireProductionEmailConfig();
   enforceAuthRateLimit(request);
   requireJson(request);
   const input = await readJsonBody(request, 4_000);
@@ -894,6 +909,7 @@ async function handleAuthVerificationRequest(request, response) {
 
 async function handleAuthPasswordForgot(request, response) {
   if (request.method !== "POST") return json(response, 405, { error: "Use POST to request a password reset." }, { Allow: "POST" });
+  requireProductionEmailConfig();
   enforceAuthRateLimit(request);
   requireJson(request);
   const input = await readJsonBody(request, 4_000);
