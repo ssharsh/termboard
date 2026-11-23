@@ -49,7 +49,7 @@
         </div>
         <button class="profile-button" type="button" aria-label="Student profile">
           <span class="avatar">S</span>
-          <span class="profile-copy"><strong>Student</strong><small>Free plan</small></span>
+          <span class="profile-copy"><strong>Student</strong><small id="account-plan-label">Free plan</small></span>
           <span class="profile-menu" aria-hidden="true">···</span>
         </button>
       </aside>
@@ -60,6 +60,7 @@
           <div class="topbar-actions">
             <span class="today-label"><span class="today-pulse"></span> Your term at a glance</span>
             <button class="auth-action" id="auth-open-button" type="button">Sign in</button>
+            <button class="premium-open-button" id="premium-open-button" type="button">Premium</button>
             <button class="icon-button" type="button" aria-label="Notifications"><span class="bell-icon" aria-hidden="true"></span><i></i></button>
             <span class="top-avatar" aria-hidden="true">S</span>
           </div>
@@ -233,6 +234,24 @@
           <p id="auth-verification-copy">Check your inbox for a verification link.</p>
           <div class="modal-actions"><button class="auth-mode-toggle" type="button" id="auth-verification-back">Back to sign in</button><span></span><button class="button button-secondary" type="button" id="auth-verification-resend">Resend email</button></div>
         </div>
+      </section>
+    </div>
+
+    <div class="modal-backdrop" id="premium-modal" hidden>
+      <section class="modal premium-modal" role="dialog" aria-modal="true" aria-labelledby="premium-modal-title">
+        <div class="modal-header"><div><p class="eyebrow modal-eyebrow">TERMBOARD PLANS</p><h2 id="premium-modal-title">Make room for a calmer semester.</h2><p class="modal-subtitle">Keep your approved deadlines close, across your devices and calendar.</p></div><button class="modal-close" type="button" id="premium-modal-close" aria-label="Close">×</button></div>
+        <div class="premium-plan-card">
+          <div class="premium-plan-heading"><div><span class="premium-plan-kicker">PREMIUM</span><h3>For the whole semester</h3></div><div class="premium-price-block"><strong id="premium-price">$4.99 / month</strong><small id="premium-price-note">Suggested starting price; your Stripe price sets the actual charge.</small></div></div>
+          <ul class="premium-features">
+            <li><span aria-hidden="true">✓</span> Sync your course and deadlines across devices</li>
+            <li><span aria-hidden="true">✓</span> Add reviewed deadlines to Google Calendar</li>
+            <li><span aria-hidden="true">✓</span> Get up to 5 AI-assisted extractions per month when enabled</li>
+          </ul>
+          <p class="premium-status" id="premium-status" role="status">Checking plan availability…</p>
+          <button class="button button-primary premium-checkout-button" id="premium-checkout-button" type="button" disabled>Billing setup needed</button>
+          <p class="premium-footnote">Subscriptions renew monthly and can be managed through the billing portal.</p>
+        </div>
+        <div class="free-plan-note"><strong>Free stays useful.</strong> Keep using the local planner, deadline review, and workload heatmap without a subscription.</div>
       </section>
     </div>
 

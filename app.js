@@ -38,6 +38,16 @@ let toastTimer;
 let syncAfterSave = false;
 let calendarStatus = { configured: false, connected: false };
 let authUser = null;
+let billingStatus = {
+  ready: false,
+  configured: false,
+  demoMode: true,
+  premium: false,
+  requiresLogin: true,
+  canManage: false,
+  priceLabel: null,
+  reason: "Billing setup has not been completed yet."
+};
 let authMode = "login";
 let authResetToken = "";
 let authVerificationEmail = "";
@@ -56,7 +66,7 @@ function saveState() {
   } catch (error) {
     showToast("This browser could not save your changes locally.");
   }
-  if (authUser) {
+  if (authUser && billingStatus.premium) {
     clearTimeout(cloudSaveTimer);
     cloudSaveTimer = setTimeout(() => persistWorkspace(), 350);
   }
@@ -75,7 +85,7 @@ function saveLocalState() {
 }
 
 async function persistWorkspace() {
-  if (!authUser) return;
+  if (!authUser || !billingStatus.premium) return;
   try {
     const response = await fetch("/api/workspace", {
       method: "PUT",
@@ -276,6 +286,7 @@ function render() {
   renderExtraction();
   renderCourse();
   renderAccount();
+  renderPremiumPlan();
   $$(".tab").forEach((tab) => {
     const selected = tab.dataset.filter === activeFilter;
     tab.classList.toggle("active", selected);
@@ -304,7 +315,7 @@ function renderAccount() {
   $("#auth-open-button").textContent = signedIn ? authUser.email : "Sign in";
   $("#auth-open-button").title = signedIn ? "Account and sign out" : "Sign in or create an account";
   $("#auth-modal-title").textContent = isReset ? "Choose a new password" : signedIn ? "Your account" : isRegister ? "Create your account" : isForgot ? "Reset your password" : isVerify ? "Verify your email" : "Sign in to Termboard";
-  $("#auth-modal-copy").textContent = isReset ? "Choose a new password for your account." : signedIn ? `Signed in as ${authUser.email}. Your workspace is saved to this account.` : isVerify ? "Verify your email address to continue." : isForgot ? "We’ll send a password reset link if an account exists for that address." : "Save your deadlines and use them on another device.";
+  $("#auth-modal-copy").textContent = isReset ? "Choose a new password for your account." : signedIn ? billingStatus.premium ? `Signed in as ${authUser.email}. Your workspace is backed up to this account.` : `Signed in as ${authUser.email}. Upgrade to Premium to sync your workspace across devices.` : isVerify ? "Verify your email address to continue." : isForgot ? "We’ll send a password reset link if an account exists for that address." : "Create an account, then upgrade to Premium for workspace backup and calendar sync.";
   $("#auth-email-field").hidden = signedIn || isReset;
   $("#auth-password-field").hidden = accountControls || isForgot || isVerify;
   $("#auth-email").required = !signedIn && !isReset;
@@ -326,6 +337,101 @@ function renderAccount() {
   $("#auth-error").hidden = authFeedback?.kind !== "error";
   $("#auth-message").textContent = authFeedback?.kind === "success" ? authFeedback.text : "";
   $("#auth-message").hidden = authFeedback?.kind !== "success";
+}
+
+function renderPremiumPlan() {
+  const premium = Boolean(billingStatus.premium);
+  const needsBillingManagement = billingStatus.canManage && ["incomplete", "past_due", "unpaid", "paused"].includes(billingStatus.subscriptionStatus);
+  const button = $("#premium-checkout-button");
+  $("#account-plan-label").textContent = premium ? "Premium plan" : "Free plan";
+  $("#premium-open-button").textContent = "Premium";
+  $("#premium-open-button").title = premium ? "View your Premium plan" : "Explore Termboard Premium";
+  $("#premium-price").textContent = billingStatus.priceLabel || "$4.99 / month";
+  $("#premium-price-note").textContent = billingStatus.priceLabel
+    ? "Recurring price from Stripe. Manage or cancel any time."
+    : "Suggested starting price; your Stripe price sets the actual charge.";
+
+  if (premium) {
+    const aiRemaining = Math.max(0, Number(billingStatus.aiExtractionsLimit || 5) - Number(billingStatus.aiExtractionsUsed || 0));
+    $("#premium-status").textContent = `Premium is active. ${aiRemaining} AI-assisted extraction${aiRemaining === 1 ? "" : "s"} left this month.`;
+    button.textContent = billingStatus.canManage ? "Manage subscription" : "Premium active";
+    button.disabled = !billingStatus.canManage || !billingStatus.ready;
+  } else if (needsBillingManagement) {
+    $("#premium-status").textContent = "Your subscription needs attention. Update the payment method or subscription in Stripe.";
+    button.textContent = "Manage billing";
+    button.disabled = !billingStatus.ready;
+  } else if (billingStatus.ready) {
+    $("#premium-status").textContent = authUser
+      ? "Upgrade securely through Stripe Checkout."
+      : "Sign in or create an account before subscribing.";
+    button.textContent = authUser ? "Start Premium" : "Sign in to upgrade";
+    button.disabled = false;
+  } else {
+    $("#premium-status").textContent = billingStatus.reason || "Checkout is not configured yet.";
+    button.textContent = "Billing setup needed";
+    button.disabled = true;
+  }
+}
+
+function openPremiumModal() {
+  renderPremiumPlan();
+  $("#premium-modal").hidden = false;
+}
+
+function closePremiumModal() {
+  $("#premium-modal").hidden = true;
+}
+
+async function refreshBillingStatus() {
+  try {
+    const response = await fetch("/api/billing/status", { cache: "no-store" });
+    if (!response.ok) throw new Error("Could not load billing status.");
+    billingStatus = await response.json();
+  } catch {
+    // The free browser-only planner remains available when billing isn't configured.
+    billingStatus = {
+      ...billingStatus,
+      ready: false,
+      premium: false,
+      canManage: false,
+      reason: "Billing status is unavailable right now."
+    };
+  }
+  renderPremiumPlan();
+}
+
+async function startPremiumAction() {
+  const needsBillingManagement = billingStatus.canManage && ["incomplete", "past_due", "unpaid", "paused"].includes(billingStatus.subscriptionStatus);
+  if ((billingStatus.premium || needsBillingManagement) && !billingStatus.canManage) {
+    showToast("Premium is active. Billing management will be available after Stripe is configured.");
+    return;
+  }
+  if (!billingStatus.ready) {
+    showToast(billingStatus.reason || "Stripe checkout is not ready yet.");
+    return;
+  }
+  if (!billingStatus.premium && !authUser) {
+    closePremiumModal();
+    authMode = "login";
+    authFeedback = { kind: "success", text: "Sign in or create a free account before subscribing to Premium." };
+    openAuthModal();
+    return;
+  }
+
+  const endpoint = billingStatus.premium || needsBillingManagement ? "/api/billing/portal" : "/api/billing/checkout";
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}"
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Stripe could not open the billing page.");
+    if (!result.url) throw new Error("Stripe did not return a billing link.");
+    window.location.assign(result.url);
+  } catch (error) {
+    showToast(error.message || "Could not open Stripe billing.");
+  }
 }
 
 function openCourseModal() {
@@ -356,6 +462,7 @@ function closeAuthModal() {
 }
 
 async function submitWorkspaceToAccount() {
+  if (!authUser || !billingStatus.premium) throw new Error("Upgrade to Premium to sync your workspace across devices.");
   const response = await fetch("/api/workspace", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -363,6 +470,20 @@ async function submitWorkspaceToAccount() {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Could not save workspace to your account.");
+}
+
+async function hydratePremiumWorkspace() {
+  if (!authUser || !billingStatus.premium) return;
+  const response = await fetch("/api/workspace", { cache: "no-store" });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Could not load your Premium workspace.");
+  if (result.workspace) {
+    state = { ...state, ...result.workspace, extraction: null, course: result.workspace.course || { ...DEFAULT_COURSE } };
+  } else {
+    await submitWorkspaceToAccount();
+  }
+  saveLocalState();
+  render();
 }
 
 async function handleAuthSubmit(event) {
@@ -419,21 +540,16 @@ async function handleAuthSubmit(event) {
       return;
     }
 
-    let workspace = null;
-    if (!result.isNew) {
-      const workspaceResponse = await fetch("/api/workspace", { cache: "no-store" });
-      const workspaceResult = await workspaceResponse.json();
-      if (!workspaceResponse.ok) throw new Error(workspaceResult.error || "Could not load your workspace.");
-      workspace = workspaceResult.workspace;
-    }
-    if (workspace) state = { ...state, ...workspace, extraction: null, course: workspace.course || { ...DEFAULT_COURSE } };
     authUser = result.user;
-    if (result.isNew || !workspace) await submitWorkspaceToAccount();
+    await refreshBillingStatus();
+    if (billingStatus.premium) await hydratePremiumWorkspace();
     saveLocalState();
     render();
     closeAuthModal();
     await refreshCalendarStatus();
-    showToast("Signed in and workspace loaded.");
+    showToast(billingStatus.premium
+      ? "Signed in and Premium workspace loaded."
+      : "Signed in. Upgrade to Premium to sync across devices and use Google Calendar.");
   } catch (error) {
     if (/verify your email/i.test(error.message || "")) {
       authVerificationEmail = email;
@@ -505,39 +621,43 @@ async function handleSignOut() {
     // The local account view is cleared even if the logout request loses its connection.
   }
   authUser = null;
-  state = { deadlines: DEFAULT_DEADLINES, course: { ...DEFAULT_COURSE }, syllabus: null, extraction: null };
   saveLocalState();
   closeAuthModal();
   render();
+  await refreshBillingStatus();
   await refreshCalendarStatus();
-  showToast("Signed out. Your saved account workspace is still on the server.");
+  showToast("Signed out. This browser still has your local planner.");
 }
 
 async function initializeAccount() {
   try {
     const response = await fetch("/api/auth/me", { cache: "no-store" });
     const result = await response.json();
-    if (result.authenticated) {
-      authUser = result.user;
-      const workspaceResponse = await fetch("/api/workspace", { cache: "no-store" });
-      const workspaceResult = await workspaceResponse.json();
-      if (workspaceResponse.ok && workspaceResult.workspace) {
-        state = { ...state, ...workspaceResult.workspace, course: workspaceResult.workspace.course || { ...DEFAULT_COURSE }, extraction: null };
-        saveLocalState();
-      } else if (workspaceResponse.ok) {
-        await submitWorkspaceToAccount();
-      }
-    }
+    if (result.authenticated) authUser = result.user;
+    await refreshBillingStatus();
+    if (billingStatus.premium) await hydratePremiumWorkspace();
   } catch {
     // The browser keeps the current local workspace available if the server is offline.
   }
   render();
   await refreshCalendarStatus();
   const callbackResult = new URLSearchParams(window.location.search).get("calendar");
-  if (callbackResult) {
+  const billingResult = new URLSearchParams(window.location.search).get("billing");
+  if (callbackResult || billingResult) {
     window.history.replaceState({}, "", window.location.pathname);
     if (callbackResult === "connected" && calendarStatus.connected) showToast("Google Calendar connected to this account.");
     else if (callbackResult === "error") showToast("Google Calendar connection did not complete.");
+    if (billingResult === "success") {
+      await refreshBillingStatus();
+      if (billingStatus.premium) {
+        try { await hydratePremiumWorkspace(); } catch (error) { showToast(error.message || "Premium is active, but workspace sync needs attention."); }
+        showToast("Premium is active. Thanks for subscribing!");
+      } else {
+        showToast("Payment completed. Premium will activate as soon as Stripe confirms the subscription.");
+      }
+    } else if (billingResult === "cancelled") {
+      showToast("Checkout was cancelled. Your free planner is unchanged.");
+    }
   }
 }
 
@@ -582,12 +702,18 @@ async function refreshCalendarStatus() {
     dot.classList.toggle("not-configured", !status.configured);
     $("#calendar-status-copy").textContent = status.connected
       ? "Connected · primary calendar"
-      : status.requiresLogin ? "Sign in to connect your calendar" : status.configured ? "Not connected yet" : "Calendar connection needs setup";
+      : status.requiresPremium ? "Google Calendar is a Premium feature"
+        : status.requiresLogin ? "Sign in to connect your calendar" : status.configured ? "Not connected yet" : "Calendar connection needs setup";
     $("#calendar-connect-button").hidden = status.connected;
-    $("#calendar-connect-button").disabled = !status.configured || status.requiresLogin;
+    $("#calendar-connect-button").textContent = status.requiresPremium ? "Upgrade to Premium" : "Connect Google Calendar";
+    $("#calendar-connect-button").disabled = status.requiresPremium
+      ? false
+      : status.requiresLogin ? !billingStatus.ready : !status.configured;
     $("#calendar-disconnect-button").hidden = !status.connected;
     $("#calendar-note").textContent = status.connected
       ? "Each event is added only when you choose to sync it. Re-syncing updates the same event."
+      : status.requiresPremium
+        ? "Premium includes calendar sync for deadlines you have reviewed and approved."
       : status.configured
         ? status.requiresLogin
           ? "Sign in to save an encrypted Google connection to your Termboard account."
@@ -791,6 +917,12 @@ $("#course-form").addEventListener("submit", (event) => {
   showToast(startDate ? "Course details saved. Relative week dates can now be resolved." : "Course details saved. Add the Week 1 start date to resolve relative weeks.");
 });
 $("#auth-open-button").addEventListener("click", openAuthModal);
+$("#premium-open-button").addEventListener("click", openPremiumModal);
+$("#premium-modal-close").addEventListener("click", closePremiumModal);
+$("#premium-modal").addEventListener("click", (event) => {
+  if (event.target === $("#premium-modal")) closePremiumModal();
+});
+$("#premium-checkout-button").addEventListener("click", startPremiumAction);
 $("#auth-modal-close").addEventListener("click", closeAuthModal);
 $("#auth-modal").addEventListener("click", (event) => {
   if (event.target === $("#auth-modal")) closeAuthModal();
@@ -827,6 +959,14 @@ $("#calendar-sync-button").addEventListener("click", () => {
 });
 $("#remove-calendar-event-button").addEventListener("click", () => removeCalendarEvent($("#deadline-id").value));
 $("#calendar-connect-button").addEventListener("click", () => {
+  if (calendarStatus.requiresPremium) {
+    openPremiumModal();
+    return;
+  }
+  if (calendarStatus.requiresLogin) {
+    openAuthModal();
+    return;
+  }
   if (!calendarStatus.configured) {
     showToast("Add Google OAuth credentials to .env, then restart the server.");
     return;
@@ -850,6 +990,7 @@ document.addEventListener("keydown", (event) => {
   if (!$("#deadline-modal").hidden) closeDeadlineModal();
   if (!$("#course-modal").hidden) closeCourseModal();
   if (!$("#auth-modal").hidden) closeAuthModal();
+  if (!$("#premium-modal").hidden) closePremiumModal();
 });
 
 $("#syllabus-input").addEventListener("change", async (event) => {

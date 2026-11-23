@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,11 @@ database.exec(`
     password_salt TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     email_verified_at TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT,
+    stripe_subscription_status TEXT NOT NULL DEFAULT 'inactive',
+    stripe_event_created INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS auth_sessions (
     token_hash TEXT PRIMARY KEY,
@@ -55,14 +59,30 @@ database.exec(`
     expires_at INTEGER NOT NULL,
     created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+    event_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS premium_ai_usage (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    month_key TEXT NOT NULL,
+    usage_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, month_key)
+  );
 `);
 const userColumns = new Set(database.prepare("PRAGMA table_info(users)").all().map((column) => column.name));
 if (!userColumns.has("email_verified_at")) {
   database.exec("ALTER TABLE users ADD COLUMN email_verified_at TEXT");
   database.exec("UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL");
 }
+if (!userColumns.has("stripe_customer_id")) database.exec("ALTER TABLE users ADD COLUMN stripe_customer_id TEXT");
+if (!userColumns.has("stripe_subscription_id")) database.exec("ALTER TABLE users ADD COLUMN stripe_subscription_id TEXT");
+if (!userColumns.has("stripe_subscription_status")) database.exec("ALTER TABLE users ADD COLUMN stripe_subscription_status TEXT NOT NULL DEFAULT 'inactive'");
+if (!userColumns.has("stripe_event_created")) database.exec("ALTER TABLE users ADD COLUMN stripe_event_created INTEGER NOT NULL DEFAULT 0");
 const googleOauthStates = new Map();
 const authAttempts = new Map();
+let stripePriceCache = { expiresAt: 0, label: null };
+const PREMIUM_AI_MONTHLY_LIMIT = 5;
 
 const pageFiles = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -116,7 +136,8 @@ function currentUser(request) {
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   const hash = authTokenHash(token);
   const row = database.prepare(`
-    SELECT users.id, users.email, auth_sessions.expires_at
+    SELECT users.id, users.email, users.stripe_customer_id, users.stripe_subscription_id,
+      users.stripe_subscription_status, auth_sessions.expires_at
     FROM auth_sessions JOIN users ON users.id = auth_sessions.user_id
     WHERE auth_sessions.token_hash = ?
   `).get(hash);
@@ -125,7 +146,47 @@ function currentUser(request) {
     database.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").run(hash);
     return null;
   }
-  return { id: row.id, email: row.email, tokenHash: hash };
+  return {
+    id: row.id,
+    email: row.email,
+    tokenHash: hash,
+    stripeCustomerId: row.stripe_customer_id,
+    stripeSubscriptionId: row.stripe_subscription_id,
+    stripeSubscriptionStatus: row.stripe_subscription_status
+  };
+}
+
+function userHasPremium(user) {
+  return user?.stripeSubscriptionStatus === "active" || user?.stripeSubscriptionStatus === "trialing";
+}
+
+function requirePremiumUser(request, feature) {
+  const user = currentUser(request);
+  if (!user) throw new HttpError(401, `Sign in to use ${feature}.`);
+  if (!userHasPremium(user)) throw new HttpError(403, `${feature} is included with Premium. Upgrade your plan to use it.`);
+  return user;
+}
+
+function consumePremiumAiCredit(userId) {
+  const monthKey = new Date().toISOString().slice(0, 7);
+  const row = database.prepare("SELECT usage_count FROM premium_ai_usage WHERE user_id = ? AND month_key = ?").get(userId, monthKey);
+  const used = Number(row?.usage_count || 0);
+  if (used >= PREMIUM_AI_MONTHLY_LIMIT) return false;
+  if (row) {
+    database.prepare("UPDATE premium_ai_usage SET usage_count = usage_count + 1 WHERE user_id = ? AND month_key = ? AND usage_count < ?")
+      .run(userId, monthKey, PREMIUM_AI_MONTHLY_LIMIT);
+  } else {
+    database.prepare("INSERT INTO premium_ai_usage (user_id, month_key, usage_count) VALUES (?, ?, 1)").run(userId, monthKey);
+  }
+  return true;
+}
+
+function restorePremiumAiCredit(userId) {
+  const monthKey = new Date().toISOString().slice(0, 7);
+  database.prepare("UPDATE premium_ai_usage SET usage_count = usage_count - 1 WHERE user_id = ? AND month_key = ? AND usage_count > 0")
+    .run(userId, monthKey);
+  database.prepare("DELETE FROM premium_ai_usage WHERE user_id = ? AND month_key = ? AND usage_count = 0")
+    .run(userId, monthKey);
 }
 
 function createAuthSession(userId, response) {
@@ -947,7 +1008,10 @@ async function handleAuthPasswordReset(request, response) {
 
 function handleAuthMe(request, response) {
   const user = currentUser(request);
-  return json(response, 200, user ? { authenticated: true, user: { id: user.id, email: user.email } } : { authenticated: false, user: null });
+  return json(response, 200, user ? {
+    authenticated: true,
+    user: { id: user.id, email: user.email, plan: userHasPremium(user) ? "premium" : "free" }
+  } : { authenticated: false, user: null });
 }
 
 function handleAuthLogout(request, response) {
@@ -955,6 +1019,264 @@ function handleAuthLogout(request, response) {
   const user = currentUser(request);
   if (user) database.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").run(user.tokenHash);
   return json(response, 200, { authenticated: false }, { "Set-Cookie": tokenCookie("", 0) });
+}
+
+function stripeWebhookSecretConfigured() {
+  const secret = process.env.STRIPE_WEBHOOK_SECRET || "";
+  return secret.startsWith("whsec_") && secret.length > 12;
+}
+
+function stripeConfigurationError() {
+  if (process.env.TERMBOARD_DEMO_MODE === "true") return "Checkout is disabled on this free preview. Enable durable account storage before taking payments.";
+  if (process.env.TERMBOARD_BILLING_ENABLED !== "true") return "Billing is switched off. Enable it only after durable storage, account email, and Stripe webhooks are ready.";
+  if (!/^sk_(?:test|live)_[A-Za-z0-9]+$/.test(process.env.STRIPE_SECRET_KEY || "") || !/^price_[A-Za-z0-9]+$/.test(process.env.STRIPE_PREMIUM_PRICE_ID || "")) {
+    return "Stripe is not configured yet. Add a Stripe secret key and recurring Premium price ID.";
+  }
+  if (!stripeWebhookSecretConfigured()) return "Add the Stripe webhook signing secret so paid subscriptions can be verified.";
+  if (process.env.NODE_ENV === "production") {
+    if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
+      return "Configure production account email before enabling subscriptions.";
+    }
+    try {
+      if (new URL(process.env.APP_BASE_URL || "").protocol !== "https:") throw new Error("HTTPS required");
+    } catch {
+      return "Set APP_BASE_URL to the public HTTPS site URL before enabling checkout.";
+    }
+  }
+  return "";
+}
+
+function publicAppOrigin(request) {
+  const configured = process.env.APP_BASE_URL;
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol !== "https:" && process.env.NODE_ENV === "production") throw new Error("HTTPS required");
+      return parsed.origin;
+    } catch {
+      throw new HttpError(503, "Set APP_BASE_URL to the public HTTPS site URL before enabling checkout.");
+    }
+  }
+  if (process.env.NODE_ENV === "production") throw new HttpError(503, "Set APP_BASE_URL to the public HTTPS site URL before enabling checkout.");
+  const protocol = request.socket.encrypted ? "https" : "http";
+  return `${protocol}://${request.headers.host || `127.0.0.1:${PORT}`}`;
+}
+
+async function stripeApiRequest(path, { method = "POST", params = new URLSearchParams(), idempotencyKey = "" } = {}) {
+  const headers = { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` };
+  if (method !== "GET") headers["Content-Type"] = "application/x-www-form-urlencoded";
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  let response;
+  try {
+    response = await fetch(`https://api.stripe.com${path}`, {
+      method,
+      headers,
+      ...(method === "GET" ? {} : { body: params.toString() }),
+      signal: AbortSignal.timeout(15_000)
+    });
+  } catch {
+    throw new HttpError(502, "Could not reach Stripe billing. Try again shortly.");
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = String(payload.error?.message || "").slice(0, 240);
+    console.error(`Stripe API returned HTTP ${response.status} for ${path}.`);
+    throw new HttpError(502, detail ? `Stripe could not complete this request: ${detail}` : "Stripe billing is temporarily unavailable. Try again shortly.");
+  }
+  return payload;
+}
+
+async function stripePremiumPriceLabel() {
+  const secretKey = process.env.STRIPE_SECRET_KEY || "";
+  const priceId = process.env.STRIPE_PREMIUM_PRICE_ID || "";
+  if (!/^sk_(?:test|live)_[A-Za-z0-9]+$/.test(secretKey) || !/^price_[A-Za-z0-9]+$/.test(priceId)) return null;
+  if (stripePriceCache.expiresAt > Date.now()) return stripePriceCache.label;
+  try {
+    const price = await stripeApiRequest(`/v1/prices/${encodeURIComponent(priceId)}`, { method: "GET" });
+    const rawAmount = price.unit_amount ?? price.unit_amount_decimal;
+    const amount = Number(rawAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || !price.currency || price.recurring?.interval !== "month" || Number(price.recurring?.interval_count || 1) !== 1) return null;
+    const currency = String(price.currency).toUpperCase();
+    const digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+    const displayAmount = new Intl.NumberFormat("en", { style: "currency", currency }).format(amount / (10 ** digits));
+    const intervalCount = Number(price.recurring.interval_count || 1);
+    const interval = String(price.recurring.interval);
+    const cadence = intervalCount === 1 ? interval : `${intervalCount} ${interval}${intervalCount === 1 ? "" : "s"}`;
+    stripePriceCache = { expiresAt: Date.now() + 5 * 60 * 1000, label: `${displayAmount} / ${cadence}` };
+    return stripePriceCache.label;
+  } catch (error) {
+    console.warn(`Could not retrieve the configured Stripe price: ${error.message}`);
+    stripePriceCache = { expiresAt: Date.now() + 60_000, label: null };
+    return null;
+  }
+}
+
+async function handleBillingStatus(request, response) {
+  if (request.method !== "GET") return json(response, 405, { error: "Use GET to check your plan." }, { Allow: "GET" });
+  const user = currentUser(request);
+  let configurationError = stripeConfigurationError();
+  const priceLabel = await stripePremiumPriceLabel();
+  if (!configurationError && !priceLabel) configurationError = "Confirm that your Stripe price ID points to a monthly recurring price.";
+  const monthKey = new Date().toISOString().slice(0, 7);
+  const aiUsed = user ? Number(database.prepare("SELECT usage_count FROM premium_ai_usage WHERE user_id = ? AND month_key = ?").get(user.id, monthKey)?.usage_count || 0) : 0;
+  return json(response, 200, {
+    ready: !configurationError,
+    configured: /^sk_(?:test|live)_[A-Za-z0-9]+$/.test(process.env.STRIPE_SECRET_KEY || "") && /^price_[A-Za-z0-9]+$/.test(process.env.STRIPE_PREMIUM_PRICE_ID || "") && stripeWebhookSecretConfigured(),
+    demoMode: process.env.TERMBOARD_DEMO_MODE === "true",
+    reason: configurationError,
+    priceLabel,
+    premium: userHasPremium(user),
+    subscriptionStatus: user?.stripeSubscriptionStatus || "inactive",
+    aiExtractionsUsed: aiUsed,
+    aiExtractionsLimit: PREMIUM_AI_MONTHLY_LIMIT,
+    requiresLogin: !user,
+    canManage: Boolean(user?.stripeCustomerId)
+  });
+}
+
+async function handleBillingCheckout(request, response) {
+  if (request.method !== "POST") return json(response, 405, { error: "Use POST to start checkout." }, { Allow: "POST" });
+  requireJson(request);
+  await readJsonBody(request, 2_000);
+  const configurationError = stripeConfigurationError();
+  if (configurationError) throw new HttpError(503, configurationError);
+  if (!await stripePremiumPriceLabel()) throw new HttpError(503, "Confirm that your Stripe price ID points to a monthly recurring price.");
+  requireProductionEmailConfig();
+  const user = currentUser(request);
+  if (!user) throw new HttpError(401, "Create an account or sign in before upgrading.");
+  if (userHasPremium(user)) throw new HttpError(409, "Your account already has Premium. Use Manage plan instead.");
+  if (["incomplete", "past_due", "unpaid", "paused"].includes(user.stripeSubscriptionStatus)) {
+    throw new HttpError(409, "Your Stripe subscription needs attention. Use Manage plan to update it.");
+  }
+  const origin = publicAppOrigin(request);
+  const params = new URLSearchParams({
+    mode: "subscription",
+    "line_items[0][price]": process.env.STRIPE_PREMIUM_PRICE_ID,
+    "line_items[0][quantity]": "1",
+    client_reference_id: String(user.id),
+    "metadata[termboard_user_id]": String(user.id),
+    "subscription_data[metadata][termboard_user_id]": String(user.id),
+    success_url: `${origin}/?billing=success&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${origin}/?billing=cancelled`
+  });
+  if (user.stripeCustomerId) params.set("customer", user.stripeCustomerId);
+  else params.set("customer_email", user.email);
+  const checkout = await stripeApiRequest("/v1/checkout/sessions", {
+    method: "POST",
+    params,
+    idempotencyKey: randomUUID()
+  });
+  if (!checkout.url || !String(checkout.url).startsWith("https://checkout.stripe.com/")) {
+    throw new HttpError(502, "Stripe did not return a valid checkout page.");
+  }
+  return json(response, 200, { url: checkout.url });
+}
+
+async function handleBillingPortal(request, response) {
+  if (request.method !== "POST") return json(response, 405, { error: "Use POST to manage your plan." }, { Allow: "POST" });
+  requireJson(request);
+  await readJsonBody(request, 2_000);
+  const configurationError = stripeConfigurationError();
+  if (configurationError) throw new HttpError(503, configurationError);
+  const user = currentUser(request);
+  if (!user) throw new HttpError(401, "Sign in to manage your Premium subscription.");
+  if (!user.stripeCustomerId) throw new HttpError(404, "No billing profile is linked to this account yet.");
+  const origin = publicAppOrigin(request);
+  const portal = await stripeApiRequest("/v1/billing_portal/sessions", {
+    method: "POST",
+    params: new URLSearchParams({ customer: user.stripeCustomerId, return_url: `${origin}/` }),
+    idempotencyKey: randomUUID()
+  });
+  if (!portal.url || !String(portal.url).startsWith("https://billing.stripe.com/")) {
+    throw new HttpError(502, "Stripe did not return a valid billing page.");
+  }
+  return json(response, 200, { url: portal.url });
+}
+
+function verifyStripeSignature(rawBody, signatureHeader) {
+  const secret = process.env.STRIPE_WEBHOOK_SECRET || "";
+  const parts = String(signatureHeader || "").split(",").map((part) => part.split("=", 2));
+  const timestamp = Number(parts.find(([name]) => name === "t")?.[1]);
+  const signatures = parts.filter(([name]) => name === "v1").map(([, value]) => value || "");
+  if (!stripeWebhookSecretConfigured() || !Number.isInteger(timestamp) || Math.abs(Date.now() / 1000 - timestamp) > 300 || !signatures.length) return false;
+  const expected = createHmac("sha256", secret).update(Buffer.from(`${timestamp}.`)).update(rawBody).digest();
+  return signatures.some((signature) => {
+    if (!/^[a-f0-9]{64}$/i.test(signature)) return false;
+    const actual = Buffer.from(signature, "hex");
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  });
+}
+
+function stripeObjectId(value) {
+  if (typeof value === "string") return value;
+  return value && typeof value.id === "string" ? value.id : null;
+}
+
+function applyStripeBillingEvent(event) {
+  const object = event.data?.object || {};
+  const customerId = stripeObjectId(object.customer);
+  if (event.type === "checkout.session.completed") {
+    const userId = Number(object.client_reference_id || object.metadata?.termboard_user_id);
+    if (Number.isSafeInteger(userId) && userId > 0) {
+      const subscriptionId = stripeObjectId(object.subscription);
+      database.prepare(`UPDATE users SET stripe_customer_id = COALESCE(?, stripe_customer_id),
+        stripe_subscription_id = COALESCE(?, stripe_subscription_id) WHERE id = ?`)
+        .run(customerId, subscriptionId, userId);
+    }
+    return;
+  }
+  if (!event.type.startsWith("customer.subscription.")) return;
+
+  const metadataUserId = Number(object.metadata?.termboard_user_id || 0);
+  let userId = Number.isSafeInteger(metadataUserId) && metadataUserId > 0
+    ? metadataUserId
+    : 0;
+  if (userId && !database.prepare("SELECT id FROM users WHERE id = ?").get(userId)) userId = 0;
+  if (!userId && customerId) {
+    userId = Number(database.prepare("SELECT id FROM users WHERE stripe_customer_id = ?").get(customerId)?.id || 0);
+  }
+  if (!userId) return;
+
+  const existing = database.prepare("SELECT stripe_event_created FROM users WHERE id = ?").get(userId);
+  const eventCreated = Number(event.created || 0);
+  if (eventCreated < Number(existing?.stripe_event_created || 0)) return;
+  const status = event.type === "customer.subscription.deleted"
+    ? "canceled"
+    : event.type === "customer.subscription.paused"
+      ? "paused"
+      : event.type === "customer.subscription.resumed"
+        ? "active"
+        : String(object.status || "inactive").slice(0, 40);
+  database.prepare(`UPDATE users SET stripe_customer_id = COALESCE(?, stripe_customer_id),
+    stripe_subscription_id = ?, stripe_subscription_status = ?, stripe_event_created = ? WHERE id = ?`)
+    .run(customerId, stripeObjectId(object), status, eventCreated, userId);
+}
+
+async function handleStripeWebhook(request, response) {
+  if (request.method !== "POST") return json(response, 405, { error: "Use POST for Stripe webhooks." }, { Allow: "POST" });
+  if (!stripeWebhookSecretConfigured()) throw new HttpError(503, "Stripe webhook signing is not configured.");
+  const rawBody = await readRequestBody(request, 1_000_000, "Stripe webhook is too large.");
+  if (!verifyStripeSignature(rawBody, request.headers["stripe-signature"])) throw new HttpError(400, "Stripe webhook signature is invalid.");
+  let event;
+  try { event = JSON.parse(rawBody.toString("utf8")); }
+  catch { throw new HttpError(400, "Stripe webhook body is invalid JSON."); }
+  if (!event.id || !event.type || !event.data?.object) throw new HttpError(400, "Stripe webhook event is incomplete.");
+
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    if (database.prepare("SELECT event_id FROM stripe_webhook_events WHERE event_id = ?").get(event.id)) {
+      database.exec("COMMIT");
+      return json(response, 200, { received: true, duplicate: true });
+    }
+    applyStripeBillingEvent(event);
+    database.prepare("INSERT INTO stripe_webhook_events (event_id, created_at) VALUES (?, ?)")
+      .run(String(event.id).slice(0, 255), new Date().toISOString());
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+  return json(response, 200, { received: true });
 }
 
 function cleanWorkspace(value) {
@@ -1007,8 +1329,7 @@ function cleanWorkspace(value) {
 }
 
 async function handleWorkspace(request, response) {
-  const user = currentUser(request);
-  if (!user) return json(response, 401, { error: "Sign in to sync your workspace." });
+  const user = requirePremiumUser(request, "Cross-device workspace sync");
   if (request.method === "GET") {
     const row = database.prepare("SELECT data_json, updated_at FROM workspaces WHERE user_id = ?").get(user.id);
     return json(response, 200, { workspace: row ? JSON.parse(row.data_json) : null, updatedAt: row?.updated_at || null });
@@ -1053,16 +1374,31 @@ async function handleExtract(request, response) {
   let candidates = null;
   let method = "heuristic";
   let warning = "Model extraction is not configured. These suggestions were found with text pattern matching and need review.";
+  let extractionUser = null;
+  let aiCreditReserved = false;
   if (ocrWarning) warning = `${ocrWarning} ${warning}`;
   try {
-    candidates = await extractWithModel(pages, termContext);
+    extractionUser = currentUser(request);
+    const modelConfigured = Boolean(process.env.OPENAI_API_KEY && process.env.OPENAI_MODEL);
+    if (userHasPremium(extractionUser) && modelConfigured && !consumePremiumAiCredit(extractionUser.id)) {
+      warning = `${ocrWarning ? `${ocrWarning} ` : ""}You’ve used this month’s ${PREMIUM_AI_MONTHLY_LIMIT} AI-assisted extractions. Showing text-matched suggestions instead.`;
+    } else if (userHasPremium(extractionUser)) {
+      aiCreditReserved = modelConfigured;
+      candidates = await extractWithModel(pages, termContext);
+      if (candidates) aiCreditReserved = false;
+    } else if (modelConfigured) {
+      warning = `${ocrWarning ? `${ocrWarning} ` : ""}AI-assisted extraction is a Premium feature. Showing text-matched suggestions instead.`;
+    }
     if (candidates) {
       method = "ai";
       warning = `${ocrWarning ? `${ocrWarning} ` : ""}${candidates.length ? "Check each date and source before adding it to your planner." : "No deadlines were returned. Review the extracted pages and add anything that was missed."}`;
     }
   } catch (error) {
+    if (aiCreditReserved && extractionUser) restorePremiumAiCredit(extractionUser.id);
+    aiCreditReserved = false;
     warning = `AI extraction could not be completed (${error.message}). Showing text-matched suggestions instead.`;
   }
+  if (aiCreditReserved && !candidates && extractionUser) restorePremiumAiCredit(extractionUser.id);
   if (!candidates) candidates = heuristicCandidates(pages, termContext);
   return json(response, 200, {
     filename: (() => {
@@ -1082,10 +1418,12 @@ async function handleExtract(request, response) {
 
 function handleGoogleStatus(request, response) {
   const user = currentUser(request);
+  const premium = userHasPremium(user);
   return json(response, 200, {
     configured: googleOauthConfigured(),
-    connected: Boolean(user && loadGoogleTokens(user.id)),
+    connected: Boolean(user && premium && loadGoogleTokens(user.id)),
     requiresLogin: !user,
+    requiresPremium: Boolean(user && !premium),
     encryptionKeyConfigured: Boolean(getTokenEncryptionKey()),
     redirectUri: googleOauthConfig().redirectUri
   });
@@ -1096,8 +1434,7 @@ function handleGoogleConnect(request, response) {
     response.setHeader("Allow", "GET");
     return json(response, 405, { error: "Use GET to connect Google Calendar." });
   }
-  const user = currentUser(request);
-  if (!user) return json(response, 401, { error: "Sign in before connecting Google Calendar." });
+  const user = requirePremiumUser(request, "Google Calendar sync");
   if (!googleOauthConfigured()) return json(response, 503, { error: "Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and APP_ENCRYPTION_KEY in .env to enable Google Calendar." });
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(48).toString("base64url");
@@ -1128,6 +1465,11 @@ async function handleGoogleCallback(request, response, url) {
     return json(response, 405, { error: "Use GET for the Google Calendar callback." });
   }
   const user = currentUser(request);
+  if (user && !userHasPremium(user)) {
+    googleOauthStates.delete(user.id);
+    response.writeHead(303, { "Location": "/?calendar=error", "Cache-Control": "no-store" });
+    return response.end();
+  }
   const providerError = url.searchParams.get("error");
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
@@ -1178,8 +1520,7 @@ async function handleGoogleSync(request, response) {
   if (!String(request.headers["content-type"] || "").toLowerCase().includes("application/json")) {
     return json(response, 415, { error: "Request body must be JSON." });
   }
-  const user = currentUser(request);
-  if (!user) return json(response, 401, { error: "Sign in before syncing a deadline." });
+  const user = requirePremiumUser(request, "Google Calendar sync");
   const tokens = loadGoogleTokens(user.id);
   if (!tokens) return json(response, 401, { error: "Connect Google Calendar before syncing a deadline." });
   const value = await readJsonBody(request);
@@ -1193,8 +1534,7 @@ async function handleGoogleEventDelete(request, response, deadlineId) {
     response.setHeader("Allow", "DELETE");
     return json(response, 405, { error: "Use DELETE to remove a Termboard event from Google Calendar." });
   }
-  const user = currentUser(request);
-  if (!user) return json(response, 401, { error: "Sign in before removing a calendar event." });
+  const user = requirePremiumUser(request, "Google Calendar sync");
   const tokens = loadGoogleTokens(user.id);
   if (!tokens) return json(response, 401, { error: "Connect Google Calendar before removing a calendar event." });
   let id;
@@ -1235,6 +1575,10 @@ async function handleGoogleDisconnect(request, response) {
 
 async function handleRequest(request, response) {
   const url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
+  if (url.pathname === "/api/stripe/webhook") return handleStripeWebhook(request, response);
+  if (url.pathname === "/api/billing/status") return handleBillingStatus(request, response);
+  if (url.pathname === "/api/billing/checkout") return handleBillingCheckout(request, response);
+  if (url.pathname === "/api/billing/portal") return handleBillingPortal(request, response);
   if (url.pathname === "/api/extract") return handleExtract(request, response);
   if (url.pathname === "/api/auth/register") return handleAuthRegister(request, response);
   if (url.pathname === "/api/auth/login") return handleAuthLogin(request, response);

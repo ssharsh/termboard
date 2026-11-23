@@ -30,13 +30,13 @@ Run the automated end-to-end check with `npm.cmd run samples:smoke`. It starts a
 
 - PDFs are processed by the local server, up to 20 MB and 100 pages. The PDF itself is not saved.
 - Selectable text is read page by page. Scanned pages use English OCR, up to 40 pages per upload.
-- The local pattern matcher runs without an API key. To use AI extraction, set `OPENAI_API_KEY` and `OPENAI_MODEL` in `.env` to a model available to your account that supports structured outputs. Only extracted page text is sent to the OpenAI API, not the PDF file.
+- The local pattern matcher runs without an API key. Premium accounts can use AI extraction when `OPENAI_API_KEY` and `OPENAI_MODEL` are configured; the app allows five AI-assisted uploads per account per calendar month. Only extracted page text is sent to the OpenAI API, not the PDF file.
 - The review panel shows the source excerpt and page for each suggestion. Review and correct dates before adding them to your planner.
 - Set the course year, Week 1 start date, and (optionally) term end date from the term button. The date resolver understands month/day dates and weekday phrases such as “Friday of Week 5” when the course context is sufficient. Unresolved dates stay unassigned for manual review.
 
 ## Accounts and saved data
 
-You can use the planner without signing in; that workspace stays in the current browser. Create an account or sign in to save the deadline list and course details in the server's SQLite database. The database and OCR cache live under `.data/` by default. Back up that directory to preserve accounts and workspaces.
+You can use the planner without signing in; that workspace stays in the current browser. On account-enabled deployments, Free accounts can sign in, while Premium unlocks server-backed workspace sync, Google Calendar sync, and up to five AI-assisted syllabus extractions per calendar month. User, subscription, and workspace data are stored in SQLite under `.data/` by default. Back up that directory to preserve them.
 
 The free Render preview sets `TERMBOARD_DEMO_MODE=true`, which disables server accounts. Use the planner without signing in; each visitor's workspace stays in that browser's local storage. Enable accounts only when deploying with persistent storage and configured email delivery.
 
@@ -54,9 +54,24 @@ For local development, verification and reset links print in the server log when
    node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
    ```
 
-4. Restart Termboard, sign in, and choose **Connect Google Calendar**.
+4. Restart Termboard, sign in to a Premium account, and choose **Connect Google Calendar**.
 
 Google tokens are encrypted with AES-256-GCM in the database. Keep the same `APP_ENCRYPTION_KEY` across restarts and backups; changing it makes existing tokens unreadable. Termboard uses the primary calendar and creates or updates an all-day event only when the student chooses to sync a reviewed deadline. It stores a link key to manage only events created by Termboard. Google may require OAuth verification before a public launch. [Calendar API scopes](https://developers.google.com/workspace/calendar/api/auth) · [Web-server OAuth flow](https://developers.google.com/identity/protocols/oauth2/web-server)
+
+Google Calendar sync is a Premium feature. A Premium subscription and the Google OAuth settings above are both required.
+
+## Premium billing
+
+Premium currently includes cross-device workspace sync, Google Calendar sync, and up to five AI-assisted syllabus extractions per calendar month when AI is configured. The pricing panel suggests `$4.99/month`; the displayed and charged amount comes from the recurring Stripe Price you configure.
+
+Billing uses Stripe-hosted Checkout and the Stripe customer portal. To activate it on a production deployment:
+
+1. In Stripe, create a **Termboard Premium** product and a recurring monthly price. Start with Stripe test-mode keys.
+2. Set `STRIPE_SECRET_KEY`, `STRIPE_PREMIUM_PRICE_ID`, and `STRIPE_WEBHOOK_SECRET` in the service environment. Set `APP_BASE_URL` to the public HTTPS origin.
+3. Add a Stripe webhook endpoint at `https://YOUR-SITE/api/stripe/webhook` for `checkout.session.completed` and `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, and `customer.subscription.resumed`.
+4. Enable the Stripe customer portal in Stripe’s Billing settings. Set `TERMBOARD_DEMO_MODE=false` only after the app has durable server-side database storage and production email delivery configured. Then set `TERMBOARD_BILLING_ENABLED=true` to explicitly open checkout.
+
+The app verifies Stripe webhook signatures and uses those subscription events to grant or remove Premium access. Checkout stays disabled in the free Render preview because it has no durable database; never take paid subscriptions while customer accounts and entitlements can disappear on a service restart. Billing also has a separate opt-in flag so adding Stripe keys alone cannot turn checkout on.
 
 ## Container deployment
 
@@ -76,7 +91,7 @@ The repository includes `render.yaml` for a free Docker web service. It has no p
 2. In Render, choose **New > Blueprint**, connect the repository, and deploy the `render.yaml` Blueprint. The free service may take about a minute to wake after being idle.
 3. Open the deployed site, upload a syllabus, review the extracted deadlines, and check the workload view. No API keys are needed for this free browser-only preview.
 
-For a paid account-based launch later, turn off `TERMBOARD_DEMO_MODE`, configure email delivery (`APP_BASE_URL`, `RESEND_API_KEY`, and `EMAIL_FROM`), and add persistent storage before enabling accounts. Google Calendar also requires the OAuth credentials and encryption key described above.
+For a paid account-based launch later, turn off `TERMBOARD_DEMO_MODE`, configure email delivery (`APP_BASE_URL`, `RESEND_API_KEY`, and `EMAIL_FROM`), add persistent storage, and configure Stripe before enabling checkout. Google Calendar also requires the OAuth credentials and encryption key described above.
 
 Generate `APP_ENCRYPTION_KEY` locally (do not put it in Git):
 
@@ -93,5 +108,6 @@ Keep encryption keys and persistent storage backed up when using the paid accoun
 - `POST /api/auth/register`, `POST /api/auth/verify`, and `POST /api/auth/verification/request` manage signup verification.
 - `POST /api/auth/password/forgot` and `POST /api/auth/password/reset` manage account recovery; `POST /api/auth/login`, `GET /api/auth/me`, and `POST /api/auth/logout` manage sessions.
 - `GET` and `PUT /api/workspace` load or save the signed-in workspace.
+- `GET /api/billing/status`, `POST /api/billing/checkout`, and `POST /api/billing/portal` manage the Premium subscription flow; `POST /api/stripe/webhook` handles Stripe subscription events.
 
 Google Calendar credentials and an OpenAI API key are optional. Without them, calendar sync stays disabled and extraction uses local matching.
