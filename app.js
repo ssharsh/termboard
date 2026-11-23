@@ -294,6 +294,45 @@ function render() {
   });
 }
 
+function initializePwa() {
+  const installButton = $("#install-app-button");
+  let deferredInstallPrompt = null;
+  const isStandalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  installButton.hidden = isStandalone;
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/service-worker.js").catch((error) => {
+      console.warn("Termboard offline support could not be started.", error);
+    });
+  }
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    installButton.hidden = false;
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    installButton.hidden = true;
+    showToast("Termboard was added to your device.");
+  });
+  installButton.addEventListener("click", async () => {
+    if (deferredInstallPrompt) {
+      const prompt = deferredInstallPrompt;
+      deferredInstallPrompt = null;
+      await prompt.prompt();
+      const choice = await prompt.userChoice;
+      if (choice.outcome === "accepted") installButton.hidden = true;
+      return;
+    }
+    const isAppleMobile = /iphone|ipad|ipod/i.test(navigator.userAgent)
+      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    showToast(isAppleMobile
+      ? "In Safari, tap Share → Add to Home Screen, then turn on Open as Web App."
+      : "Open your browser menu and choose Install Termboard or Add to Home Screen.");
+  });
+}
+
 function renderCourse() {
   const course = state.course || DEFAULT_COURSE;
   $("#term-label").textContent = course.term || "Set term";
@@ -1084,5 +1123,6 @@ $(".deadline-tabs").addEventListener("click", (event) => {
 });
 
 render();
+initializePwa();
 initializeAccount();
 handleAuthLink();

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
+    "pwa:icons": "node scripts/generate-pwa-icons.mjs",
     "samples:generate": "node scripts/create-sample-syllabi.mjs",
     "samples:smoke": "node scripts/smoke-samples.mjs"
   },

@@ -14,6 +14,18 @@ npm.cmd start
 
 Open <http://127.0.0.1:4174/>. Keep the server process running while using the app. The local server binds to `127.0.0.1` by default.
 
+## Install Termboard as an app
+
+Termboard is installable as a Progressive Web App (PWA). The manifest supplies its app name, icon, and standalone launch mode. A service worker caches the app shell so the saved local planner can reopen when offline; syllabus extraction, account sync, Google Calendar, and billing still need an internet connection.
+
+To refresh the generated app icons, run `npm.cmd run pwa:icons`.
+
+- **iPhone/iPad:** open the deployed HTTPS site in Safari, tap **Share**, choose **Add to Home Screen**, enable **Open as Web App**, then tap **Add**.
+- **Android:** open the deployed HTTPS site in Chrome and choose **Install app** from the install prompt or browser menu.
+- **Desktop:** use the browser's **Install Termboard** button or its install option in the browser menu.
+
+The browser must be on the secure deployed site (or `localhost` during development). After deploying a new version, reopen Termboard while online so the app shell refreshes.
+
 ## Try the sample syllabi
 
 Generate a selectable-text syllabus and a scanned-image syllabus:

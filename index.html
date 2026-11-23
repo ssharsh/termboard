@@ -5,7 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f8fc" />
     <meta name="description" content="A calmer way to keep track of syllabus deadlines." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Termboard" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Termboard — Your semester, in view</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/assets/termboard-192.png" />
+    <link rel="apple-touch-icon" href="/assets/termboard-180.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -60,6 +66,7 @@
           <div class="topbar-actions">
             <span class="today-label"><span class="today-pulse"></span> Your term at a glance</span>
             <button class="auth-action" id="auth-open-button" type="button">Sign in</button>
+            <button class="install-app-button" id="install-app-button" type="button" aria-label="Install Termboard" title="Install Termboard"><span aria-hidden="true">⇩</span></button>
             <button class="premium-open-button" id="premium-open-button" type="button">Premium</button>
             <button class="icon-button" type="button" aria-label="Notifications"><span class="bell-icon" aria-hidden="true"></span><i></i></button>
             <span class="top-avatar" aria-hidden="true">S</span>
