@@ -15,7 +15,7 @@
 
 * { box-sizing: border-box; }
 html { min-width: 320px; scroll-behavior: smooth; }
-body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--sans); font-size: 14px; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: linear-gradient(135deg,#f8f8fc,#f5f6fb 52%,#f8f6f4); color: var(--ink); font-family: var(--sans); font-size: 14px; -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; }
 button { color: inherit; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid rgba(108, 92, 231, .22); outline-offset: 2px; }
@@ -60,7 +60,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .profile-button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 5px 0; border: 0; border-top: 1px solid #f0eff4; background: transparent; text-align: left; cursor: pointer; }
 .avatar, .top-avatar { display: grid; place-items: center; width: 31px; height: 31px; border: 1px solid #e9d7cb; border-radius: 50%; background: #f6e9e1; color: #925f4c; font: 700 12px var(--display); }
 
-.main-content { min-height: 100vh; margin-left: 252px; }
+.main-content { position: relative; isolation: isolate; min-height: 100vh; margin-left: 252px; background: radial-gradient(ellipse at 90% 2%,rgba(163,151,255,.27),transparent 33rem),radial-gradient(ellipse at 9% 38%,rgba(142,210,200,.18),transparent 31rem),radial-gradient(ellipse at 87% 82%,rgba(246,195,157,.16),transparent 34rem),linear-gradient(145deg,#fbfaff 0%,#f5f7fc 52%,#faf7f4 100%); }
+.main-content::before { position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(rgba(92,83,153,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(92,83,153,.035) 1px,transparent 1px); background-size: 48px 48px; content: ""; mask-image: linear-gradient(to bottom,rgba(0,0,0,.72),transparent 78%); pointer-events: none; }
 .topbar { display: flex; align-items: center; justify-content: space-between; height: 69px; padding: 0 46px; border-bottom: 1px solid #eeedf3; background: rgba(255,255,255,.73); }
 .breadcrumb { display: flex; align-items: center; gap: 10px; color: #a1a0ad; font-size: 11px; }
 .breadcrumb strong { color: #555468; font-weight: 600; }
